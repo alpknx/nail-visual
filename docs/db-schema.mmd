@@ -1,0 +1,108 @@
+erDiagram
+  USERS ||--o| MASTER_PROFILES : "is master"
+  USERS ||--o{ BOOKINGS : "books as client"
+  USERS ||--o{ PASSWORD_RESET_TOKENS : requests
+  MASTER_PROFILES ||--o{ POSTS : publishes
+  MASTER_PROFILES ||--|| MASTER_SCHEDULES : has
+  MASTER_SCHEDULES ||--o{ SCHEDULE_RANGES : "weekly hours"
+  MASTER_PROFILES ||--o{ MASTER_OVERRIDES : blocks
+  MASTER_PROFILES ||--o{ BOOKINGS : receives
+  MASTER_PROFILES ||--o{ REVIEWS : "rated in"
+  POSTS ||--o{ POST_TAGS : "tagged by"
+  TAGS ||--o{ POST_TAGS : "used in"
+  CATEGORIES ||--o{ TAGS : groups
+  POSTS ||--o{ BOOKINGS : "booked from"
+  BOOKINGS ||--o| REVIEWS : "rated by"
+  USERS {
+    uuid id PK
+    varchar email UK
+    varchar password_hash
+    enum role "master | client"
+    timestamp created_at
+  }
+  PASSWORD_RESET_TOKENS {
+    uuid id PK
+    varchar email FK
+    varchar token UK
+    timestamp expires_at
+  }
+  MASTER_PROFILES {
+    uuid user_id PK,FK "PK is the FK, strict 1:1"
+    varchar business_name
+    varchar bio
+    text avatar_url
+    varchar address_text
+    varchar city
+    varchar zip_code
+    geography location "POINT 4326, GIST idx"
+    varchar phone_number
+  }
+  POSTS {
+    uuid id PK
+    uuid master_id FK "idx"
+    text image_url
+    integer price "stored in cents"
+    varchar currency "default PLN"
+    integer duration_minutes
+    text description
+  }
+  POST_TAGS {
+    uuid post_id PK,FK
+    integer tag_id PK,FK "reverse idx added"
+  }
+  TAGS {
+    serial id PK
+    integer category_id FK
+    varchar slug "UK with category_id"
+    jsonb name_translations
+  }
+  CATEGORIES {
+    serial id PK
+    varchar slug UK
+    jsonb name_translations
+    integer sort_order
+  }
+  MASTER_SCHEDULES {
+    uuid id PK
+    uuid master_id FK,UK
+    varchar timezone "default Europe/Warsaw"
+  }
+  SCHEDULE_RANGES {
+    serial id PK
+    uuid schedule_id FK
+    integer day_of_week "1 Mon - 7 Sun"
+    varchar start_time "HH:mm"
+    varchar end_time "HH:mm"
+  }
+  MASTER_OVERRIDES {
+    uuid id PK
+    uuid master_id FK "idx with start"
+    timestamptz start_datetime_utc
+    timestamptz end_datetime_utc "CHECK end > start"
+    varchar notes
+  }
+  BOOKINGS {
+    uuid id PK
+    uuid master_id FK "EXCLUDE gist: no overlap"
+    uuid post_id FK "idx"
+    uuid client_id FK "nullable, idx"
+    varchar guest_name "CHECK xor client_id"
+    varchar guest_email
+    varchar guest_phone
+    enum status "pending confirmed cancelled completed"
+    timestamptz start_datetime_utc "idx master+start+status"
+    timestamptz end_datetime_utc "CHECK end > start"
+    varchar telegram_chat_id
+    timestamptz guest_confirmed_at
+    timestamptz review_requested_at
+  }
+  REVIEWS {
+    uuid id PK
+    uuid booking_id FK,UK "1:1, anti-fraud"
+    uuid master_id FK "idx, denormalised"
+    uuid client_id FK "nullable, set null"
+    varchar reviewer_name
+    integer rating "CHECK 1-5"
+    text comment
+    timestamptz comment_requested_at
+  }
