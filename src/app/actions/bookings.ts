@@ -11,6 +11,7 @@ import { addMinutes } from "date-fns";
 import { fromZonedTime } from "date-fns-tz";
 import { isRateLimited } from "@/lib/rate-limit";
 import { sendTelegramMessage } from "@/lib/telegram";
+import postgres from "postgres";
 
 export async function previewBooking(
   masterId: string,
@@ -127,22 +128,37 @@ export async function createBooking(data: z.infer<typeof createBookingSchema>) {
     throw new Error("This slot is no longer available");
   }
 
-  const [booking] = await db
-    .insert(bookings)
-    .values({
-      masterId: validated.masterId,
-      postId: validated.postId,
-      clientId: session?.user?.id ?? null,
-      guestName: isGuest ? validated.guest!.name : null,
-      guestPhone: isGuest ? (validated.guest!.phone ?? null) : null,
-      status: "pending",
-      startDatetimeUtc: start,
-      endDatetimeUtc: end,
-      notes: validated.notes,
-    })
-    .returning();
+  // The check above is for UX (a clean error message in the common case);
+  // it can't be atomic with this insert, so a concurrent request can still
+  // slip through between the two. The `bookings_no_overlap` exclusion
+  // constraint is what actually prevents a double-booking - catch its
+  // violation here and turn it into the same user-facing error.
+  try {
+    const [booking] = await db
+      .insert(bookings)
+      .values({
+        masterId: validated.masterId,
+        postId: validated.postId,
+        clientId: session?.user?.id ?? null,
+        guestName: isGuest ? validated.guest!.name : null,
+        guestPhone: isGuest ? (validated.guest!.phone ?? null) : null,
+        status: "pending",
+        startDatetimeUtc: start,
+        endDatetimeUtc: end,
+        notes: validated.notes,
+      })
+      .returning();
 
-  return booking;
+    return booking;
+  } catch (err) {
+    if (
+      err instanceof postgres.PostgresError &&
+      err.constraint_name === "bookings_no_overlap"
+    ) {
+      throw new Error("This slot is no longer available");
+    }
+    throw err;
+  }
 }
 
 export async function cancelBooking(bookingId: string) {
