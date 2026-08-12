@@ -1,4 +1,4 @@
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import {
   pgTable,
   uuid,
@@ -12,6 +12,7 @@ import {
   uniqueIndex,
   index,
   primaryKey,
+  check,
   customType
 } from 'drizzle-orm/pg-core';
 
@@ -91,7 +92,9 @@ export const masterProfiles = pgTable('master_profiles', {
   phoneNumber: varchar('phone_number', { length: 50 }).notNull(),
 
   updatedAt: timestamp('updated_at').defaultNow(),
-});
+}, (table) => [
+  index('idx_master_profiles_location').using('gist', table.location),
+]);
 
 // ==========================================
 // 4. PORTFOLIO & TAGS
@@ -133,6 +136,9 @@ export const postTags = pgTable('post_tags', {
   tagId: integer('tag_id').notNull().references(() => tags.id, { onDelete: 'cascade' }),
 }, (table) => [
   primaryKey({ columns: [table.postId, table.tagId] }),
+  // Composite PK indexes left-to-right only (post_id -> tag_id); tag_id
+  // alone needs its own index for "posts with this tag" feed filtering.
+  index('idx_post_tags_tag_id').on(table.tagId),
 ]);
 
 // ==========================================
@@ -167,6 +173,7 @@ export const masterOverrides = pgTable('master_overrides', {
   createdAt: timestamp('created_at').defaultNow(),
 }, (table) => [
   index('idx_master_overrides_master_id').on(table.masterId),
+  index('idx_master_overrides_master_start').on(table.masterId, table.startDatetimeUtc),
 ]);
 
 // Бронирования
@@ -175,9 +182,10 @@ export const bookings = pgTable('bookings', {
   masterId: uuid('master_id').notNull().references(() => masterProfiles.userId, { onDelete: 'cascade' }),
   postId: uuid('post_id').notNull().references(() => posts.id, { onDelete: 'cascade' }),
   // Null for guest bookings (no account) - guestName/guestEmail/guestPhone
-  // are populated instead in that case. Exactly one of clientId or the
-  // guest fields should be set; enforced at the application layer in
-  // createBooking(), not as a DB constraint.
+  // are populated instead in that case. Exactly one of clientId or
+  // guestName must be set - enforced both in createBooking() (for a clean
+  // error message) and by the bookings_client_xor_guest CHECK below (so the
+  // invariant holds even if application code has a bug).
   clientId: uuid('client_id').references(() => users.id, { onDelete: 'cascade' }),
   guestName: varchar('guest_name', { length: 255 }),
   guestEmail: varchar('guest_email', { length: 255 }),
@@ -201,6 +209,7 @@ export const bookings = pgTable('bookings', {
   index('idx_bookings_client_id').on(table.clientId),
   index('idx_bookings_post_id').on(table.postId),
   index('idx_bookings_master_schedule').on(table.masterId, table.startDatetimeUtc, table.status),
+  check('bookings_client_xor_guest', sql`(${table.clientId} IS NULL) <> (${table.guestName} IS NULL)`),
 ]);
 
 // Отзывы после сеанса (от гостя через Telegram-бота или от авторизованного клиента)
@@ -216,6 +225,7 @@ export const reviews = pgTable('reviews', {
   createdAt: timestamp('created_at').defaultNow(),
 }, (table) => [
   index('idx_reviews_master_id').on(table.masterId),
+  check('reviews_rating_range', sql`${table.rating} BETWEEN 1 AND 5`),
 ]);
 
 // ==========================================
